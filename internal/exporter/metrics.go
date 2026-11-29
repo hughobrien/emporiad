@@ -36,19 +36,19 @@ var (
 // test reads it); the Pushed families are served too, by readingDescs.
 var descs = []*prometheus.Desc{priceDesc, connectedDesc, infoDesc, lastOKDesc, newestDesc, pushedDesc, pushErrorsDesc, errorsDesc}
 
-var readingHelp = map[string]string{
-	"emporia_power_watts":       "Average power over the minute ending at the sample's time.",
-	"emporia_hourly_energy_kwh": "Energy in the hour ending at the sample's time.",
-	"emporia_hourly_cost":       "Cost of the hour ending at the sample's time, priced by the app's rate plan.",
-	weatherName:                 "Outdoor temperature at the sample's time, from a weather station's own reading (source ambient).",
+// reading is how /metrics serves a Pushed family.
+type reading struct {
+	help   string
+	labels []string
 }
 
-// readingLabels are the labels a pushed family is served with on /metrics.
-func readingLabels(name string) []string {
-	if name == weatherName {
-		return []string{"source"}
-	}
-	return []string{"device", "model", "channel", "channel_num"}
+var channelLabels = []string{"device", "model", "channel", "channel_num"}
+
+var readings = map[string]reading{
+	"emporia_power_watts":       {"Average power over the minute ending at the sample's time.", channelLabels},
+	"emporia_hourly_energy_kwh": {"Energy in the hour ending at the sample's time.", channelLabels},
+	"emporia_hourly_cost":       {"Cost of the hour ending at the sample's time, priced by the app's rate plan.", channelLabels},
+	weatherName:                 stationReading, // station.go
 }
 
 // readingDescs describe the newest pushed samples as served on /metrics,
@@ -57,7 +57,7 @@ func readingLabels(name string) []string {
 func readingDescs(pushed map[string]string) map[string]*prometheus.Desc {
 	ds := map[string]*prometheus.Desc{}
 	for _, n := range Pushed {
-		ds[n] = prometheus.NewDesc(n, readingHelp[n], readingLabels(n), pushed)
+		ds[n] = prometheus.NewDesc(n, readings[n].help, readings[n].labels, pushed)
 	}
 	return ds
 }
@@ -141,7 +141,7 @@ func (c collector) Collect(out chan<- prometheus.Metric) {
 		l, p := r.Labels, r.Samples[0]
 		d := c.readings[l["__name__"]]
 		var vals []string
-		for _, k := range readingLabels(l["__name__"]) {
+		for _, k := range readings[l["__name__"]].labels {
 			vals = append(vals, l[k])
 		}
 		o.send(d, prometheus.NewMetricWithTimestamp(p.T, prometheus.MustNewConstMetric(d, g, p.V, vals...)), vals...)

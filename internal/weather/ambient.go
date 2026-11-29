@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,6 +23,20 @@ const AmbientKeeps = 180 * 24 * time.Hour
 // ambientDay is the most one call asks: 288 readings, under the 500 a reply
 // holds (asking for more with limit= fails past 2000).
 const ambientDay = 24 * time.Hour
+
+// ParseAmbient reads --ambient-mac: nil for "", else the station at that
+// MAC address, upper case as ambientweather.net needs it. The error leaves
+// the address out: it names the station.
+func ParseAmbient(mac string) (*Ambient, error) {
+	if mac == "" {
+		return nil, nil
+	}
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) != 6 {
+		return nil, errors.New("--ambient-mac: want six bytes, as 00:11:22:AA:BB:CC")
+	}
+	return &Ambient{MAC: strings.ToUpper(hw.String())}, nil
+}
 
 // Ambient reads a weather station's outdoor temperature from
 // ambientweather.net, as the page of a station its owner has shared does:

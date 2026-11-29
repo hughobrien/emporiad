@@ -21,7 +21,6 @@ import (
 
 	"github.com/hughobrien/emporiad/internal/emporia"
 	"github.com/hughobrien/emporiad/internal/promwrite"
-	"github.com/hughobrien/emporiad/internal/weather"
 )
 
 // API is the part of emporia.Client the exporter uses.
@@ -30,11 +29,6 @@ type API interface {
 	Chart(ctx context.Context, gid int, channel string, start, end time.Time, unit string) ([]*float64, error)
 	Usage(ctx context.Context, gids []int, instant time.Time, scale, unit string) ([]emporia.Usage, error)
 	ChartHours(ctx context.Context, gid int, channel string, start, end time.Time, unit string) ([]*float64, error)
-}
-
-// Weather is the part of weather.Ambient the exporter uses.
-type Weather interface {
-	Readings(ctx context.Context, from, to time.Time) ([]weather.Reading, error)
 }
 
 // Store is one push target: where samples go, and where the exporter learns
@@ -56,11 +50,7 @@ type Target struct {
 
 // Pushed lists the metric families sent by remote write. /metrics serves
 // their newest sample too.
-var Pushed = []string{"emporia_power_watts", "emporia_hourly_energy_kwh", "emporia_hourly_cost", weatherName}
-
-// weatherName is the outdoor temperature series, pushed when Config.Station
-// is set.
-const weatherName = "weather_temperature_celsius"
+var Pushed = []string{"emporia_power_watts", "emporia_hourly_energy_kwh", "emporia_hourly_cost", weatherName} // weatherName: station.go
 
 // Config sets the cadence. Zero values take the defaults in New.
 type Config struct {
@@ -76,34 +66,12 @@ type Config struct {
 	RetryGap     time.Duration // 5s before retrying a transient Emporia error
 	HistorySpan  time.Duration // 168h: how much of Emporia's hourly history one poll fetches, going back
 	BackfillGap  time.Duration // 20s between history calls: it has all the time it needs
-	Station      Weather       // nil: no weather station; else pushed as source="ambient"
-	StationBack  time.Duration // 180d: how far back to start for a target with no station readings (Ambient keeps about six months)
-	StationSpan  time.Duration // 7d: the most station readings fetched in one poll, so a backfill comes in steps
-}
 
-// wxSource is one outdoor temperature feed, pushed as weatherName with its
-// name in the source label.
-type wxSource struct {
-	name string
-	src  Weather
-	back time.Duration // how far back to start for a target that has none
-	span time.Duration // the most fetched in one poll; 0: no limit
+	// The weather station (station.go): nil, no station.
+	Station     Weather
+	StationBack time.Duration // 180d: how far back to start for a target with no station readings
+	StationSpan time.Duration // 7d: the most station readings fetched in one poll
 }
-
-// sources lists the temperature feeds configured.
-func (e *Exporter) sources() []wxSource {
-	var out []wxSource
-	if e.cfg.Station != nil {
-		out = append(out, wxSource{name: "ambient", src: e.cfg.Station, back: e.cfg.StationBack, span: e.cfg.StationSpan})
-	}
-	return out
-}
-
-// stationSettle is how long after a stretch of station time a reading can
-// still turn up: a fetch whose end is older than this has all there is, so
-// targets move past it even if it was empty (before the station existed, or
-// while it was off).
-const stationSettle = time.Hour
 
 // sink is one target and how far it has got.
 type sink struct {
@@ -119,16 +87,16 @@ type sink struct {
 	// target's old newest (gapFloor) and the forward start are walked first;
 	// then the walk carries on from gapThen, its real oldest.
 	gapFloor, gapThen time.Time
-	weather           map[string]time.Time // by source: its newest temperature, held or about to be (or the end of a fetch that had none)
 }
 
 // Exporter polls Emporia and pushes what it finds.
 type Exporter struct {
-	cfg   Config
-	api   API
-	log   *slog.Logger
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	cfg     Config
+	api     API
+	log     *slog.Logger
+	now     func() time.Time
+	sleep   func(context.Context, time.Duration) error
+	station *station // nil: no weather station
 
 	// Owned by the poll loop.
 	started      bool
@@ -148,7 +116,7 @@ type Exporter struct {
 }
 
 // Stages counted in emporia_poll_errors_total.
-var stages = []string{"devices", "resume", "usage", "cost", "push", "weather"}
+var stages = []string{"devices", "resume", "usage", "cost", "push", "weather"} // weather: station.go
 
 // New returns an exporter; call Run to start polling. With no targets it
 // only serves the newest minute on /metrics.
@@ -168,18 +136,16 @@ func New(cfg Config, api API, targets []Target, log *slog.Logger) *Exporter {
 	def(&cfg.RetryGap, 5*time.Second)
 	def(&cfg.HistorySpan, 168*time.Hour)
 	def(&cfg.BackfillGap, 20*time.Second)
-	def(&cfg.StationBack, 180*24*time.Hour)
-	def(&cfg.StationSpan, 7*24*time.Hour)
 	if cfg.MaxHours == 0 {
 		cfg.MaxHours = 12
 	}
 	if cfg.Job == "" {
 		cfg.Job = "emporiad"
 	}
-	e := &Exporter{cfg: cfg, api: api, log: log, now: time.Now, sleep: sleepCtx,
+	e := &Exporter{cfg: cfg, api: api, log: log, now: time.Now, sleep: sleepCtx, station: newStation(cfg),
 		errors: map[string]int{}, latest: map[string]promwrite.Series{}, pushed: map[string]string{}, warned: map[string]bool{}}
 	for _, t := range targets {
-		e.sinks = append(e.sinks, &sink{Target: t, weather: map[string]time.Time{}})
+		e.sinks = append(e.sinks, &sink{Target: t})
 		e.pushed["pushed_"+t.Name] = "true"
 	}
 	return e
@@ -246,8 +212,8 @@ func (e *Exporter) poll(ctx context.Context) {
 		e.lastOK = e.now()
 		e.mu.Unlock()
 	}
-	if !e.pushFailed {
-		e.pollWeather(ctx) // whether or not Emporia answered
+	if e.station != nil && !e.pushFailed {
+		e.station.poll(ctx, e) // whether or not Emporia answered
 	}
 	if ok && !e.pushFailed {
 		e.pollHistory(ctx, trees) // last, and only while Emporia and every target are answering
@@ -353,10 +319,12 @@ func (e *Exporter) resume(ctx context.Context) bool {
 			// again would lose the rest of the gap.
 			s.gapFloor, s.gapThen, s.oldest = gapFloor, gapThen, oldest
 		}
-		if err := e.resumeWeather(ctx, s); err != nil {
-			e.fail("resume", fmt.Errorf("%s: %w", s.Name, err))
-			all = false
-			continue
+		if e.station != nil {
+			if err := e.station.resume(ctx, e, s); err != nil {
+				e.fail("resume", fmt.Errorf("%s: %w", s.Name, err))
+				all = false
+				continue
+			}
 		}
 		s.resumed = true
 		e.log.Info("resuming", "target", s.Name, "minute", s.minute, "hour", s.hour, "oldest_hour", s.oldest,
@@ -1029,100 +997,6 @@ func (e *Exporter) pollHistory(ctx context.Context, trees []tree) {
 		}
 		if done && !jump(s) {
 			s.oldest = from
-		}
-	}
-}
-
-// resumeWeather asks the target where each temperature source ends. The
-// station's readings are every five minutes, which Newest finds exactly
-// but only over 30 days (the store caps a subquery's points); past that,
-// NewestHourly finds the newest reading on the hour, and the station starts
-// an hour after it: up to an hour lost at the edge of an outage that long,
-// rather than readings resent, which VictoriaMetrics would keep twice.
-func (e *Exporter) resumeWeather(ctx context.Context, s *sink) error {
-	for _, w := range e.sources() {
-		sel := fmt.Sprintf(`%s{job=%q,instance="",source=%q}`, weatherName, e.cfg.Job, w.name)
-		start := e.now().UTC().Add(-w.back).Truncate(time.Hour)
-		var t time.Time
-		var ok bool
-		var err error
-		if t, ok, err = s.Store.Newest(ctx, sel, 30*24*time.Hour); err == nil && !ok {
-			t, ok, err = s.Store.NewestHourly(ctx, sel, w.back+30*24*time.Hour)
-			t = t.Add(time.Hour)
-		}
-		if err != nil {
-			return err
-		}
-		if ok && t.After(start) {
-			start = t
-		}
-		s.weather[w.name] = start
-	}
-	return nil
-}
-
-// pollWeather sends each target, from each temperature source, the readings
-// newer than the newest it holds, up to now (or the source's span), in one
-// fetch from the furthest behind. It does not change whether the poll counts
-// as a success: the weather is not Emporia, and its errors have a stage of
-// their own.
-func (e *Exporter) pollWeather(ctx context.Context) {
-	sinks := e.ready()
-	if len(sinks) == 0 {
-		return
-	}
-	now := e.now().UTC()
-	for _, w := range e.sources() {
-		from := sinks[0].weather[w.name]
-		for _, s := range sinks {
-			if s.weather[w.name].Before(from) {
-				from = s.weather[w.name]
-			}
-		}
-		to := now
-		if w.span > 0 && to.Sub(from) > w.span {
-			to = from.Add(w.span)
-		}
-		rs, err := w.src.Readings(ctx, from, to)
-		if err != nil {
-			e.fail("weather", fmt.Errorf("%s: %w", w.name, err))
-			continue
-		}
-		// Past the span's end nothing more will come: move every target
-		// that far, so a stretch with no readings is not asked again.
-		var settled time.Time
-		if to.Before(now.Add(-stationSettle)) {
-			settled = to
-		}
-		if len(rs) == 0 && settled.IsZero() {
-			continue
-		}
-		var series []promwrite.Series
-		newest := settled
-		if len(rs) > 0 {
-			s := promwrite.Series{Labels: map[string]string{"__name__": weatherName, "job": e.cfg.Job, "source": w.name}}
-			for _, r := range rs {
-				s.Samples = append(s.Samples, promwrite.Sample{T: r.T, V: r.Celsius})
-			}
-			series = []promwrite.Series{s}
-			e.remember(series)
-			if t := rs[len(rs)-1].T; t.After(newest) {
-				newest = t
-			}
-		}
-		for _, k := range sinks {
-			held := k.weather[w.name]
-			if !held.Before(newest) {
-				continue
-			}
-			send := after(series, held)
-			if len(send) == 0 {
-				k.weather[w.name] = newest
-				continue
-			}
-			if done, _ := e.write(ctx, k, send); done { // refused counts as done, as for the energy data
-				k.weather[w.name] = newest
-			}
 		}
 	}
 }

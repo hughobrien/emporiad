@@ -137,3 +137,21 @@ func TestAmbientEmptyWindowIsNoError(t *testing.T) {
 		t.Errorf("got %v, %v: want nothing, no error, before the station existed", rs, err)
 	}
 }
+
+func TestParseAmbient(t *testing.T) {
+	if s, err := ParseAmbient(""); s != nil || err != nil {
+		t.Errorf("empty: %v %v, want off", s, err)
+	}
+	s, err := ParseAmbient("00-11-22-aa-bb-cc") // invented
+	if err != nil || s.MAC != "00:11:22:AA:BB:CC" {
+		t.Errorf("got %+v %v, want the address as ambientweather.net writes it", s, err)
+	}
+	for _, bad := range []string{"00:11:22:aa:bb", "station", "00:11:22:aa:bb:cc:dd:ee"} {
+		_, err := ParseAmbient(bad)
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+		} else if strings.Contains(err.Error(), bad) {
+			t.Errorf("error %q repeats the address", err)
+		}
+	}
+}

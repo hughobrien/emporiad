@@ -54,7 +54,7 @@ func bySource(ws [][]promwrite.Series, source string) []promwrite.Sample {
 func withStation() (*Exporter, *fakeStore, *time.Time, *fakeStation) {
 	e, _, store, now := setup()
 	w := &fakeStation{since: t0.UTC().Add(-20 * 24 * time.Hour).Truncate(5 * time.Minute)}
-	e.cfg.Station = w
+	e.station = newStation(Config{Station: w})
 	store.newest["emporia_power_watts"] = time.Date(2026, 11, 5, 9, 4, 0, 0, time.UTC)
 	store.newest["emporia_hourly_cost"] = time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	return e, store, now, w

@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -55,7 +54,7 @@ func run() error {
 	if err := checkPollInterval(*poll); err != nil {
 		return err
 	}
-	ambient, err := parseStation(*station)
+	ambient, err := weather.ParseAmbient(*station)
 	if err != nil {
 		return err
 	}
@@ -110,19 +109,6 @@ func checkPollInterval(d time.Duration) error {
 		return fmt.Errorf("--poll-interval must be positive, got %v", d)
 	}
 	return nil
-}
-
-// parseStation reads --ambient-mac. The error leaves the address out: it
-// names the station.
-func parseStation(mac string) (*weather.Ambient, error) {
-	if mac == "" {
-		return nil, nil
-	}
-	hw, err := net.ParseMAC(mac)
-	if err != nil || len(hw) != 6 {
-		return nil, errors.New("--ambient-mac: want six bytes, as 00:11:22:AA:BB:CC")
-	}
-	return &weather.Ambient{MAC: strings.ToUpper(hw.String())}, nil
 }
 
 func readCreds(path string) (string, string, error) {
