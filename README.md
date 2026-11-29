@@ -219,7 +219,7 @@ After `nixos-rebuild switch`, the first minutes arrive within one poll;
 
 ## Development
 
-`cycle test-fast` and `cycle test-slow` run the Go and Nix checks in a `nix develop` shell. `nix build .#checks.x86_64-linux.gate` is the CI gate (lint, vet, gofmt, tests, race, and the NixOS module check).
+Tests: `cycle test-fast` while working, `cycle test-all` for everything (defined in `flake.nix`). `nix build .#checks.x86_64-linux.gate` is the CI gate (lint, gofmt, vet, tests, race, and the NixOS module check).
 
 The API shapes follow [PyEmVue](https://github.com/magico13/PyEmVue).
 
