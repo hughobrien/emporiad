@@ -13,12 +13,32 @@
       nixpkgs,
     }:
     let
-      systems = [
-        "x86_64-linux"
-        "aarch64-linux"
-        "aarch64-darwin"
-      ];
-      forEachSystem = f: nixpkgs.lib.genAttrs systems f;
+      forEachSystem = nixpkgs.lib.genAttrs ci.lib.systems;
+      version = "0.1.0";
+
+      mkPackage =
+        pkgs:
+        pkgs.buildGo127Module {
+          pname = "emporiad";
+          inherit version;
+          src = ./.;
+          # When go.mod/go.sum change, set this to pkgs.lib.fakeHash, build, and
+          # paste the `got:` hash.
+          vendorHash = "sha256-MP1q99k5Vpi89ZYgDxcxzeL6KvOyNsIdwA7GEHgsGYA=";
+          subPackages = [ "cmd/emporiad" ];
+          ldflags = [
+            "-s"
+            "-w"
+            "-X main.version=${version}"
+          ];
+          doCheck = true;
+          meta = with pkgs.lib; {
+            description = "Prometheus exporter for Emporia Vue energy monitors";
+            license = licenses.gpl3Plus;
+            platforms = platforms.unix;
+            mainProgram = "emporiad";
+          };
+        };
 
       moduleSystem =
         extra:
@@ -136,123 +156,76 @@
           imports = [ ./nix/module.nix ];
           services.emporiad.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
-
-      perSystem = forEachSystem (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          ciLib = ci.lib.forSystem system;
-          version = "0.1.0";
-
-          emporiad-pkg = pkgs.buildGo127Module {
-            pname = "emporiad";
-            inherit version;
-            src = ./.;
-            # When go.mod/go.sum change, set this to pkgs.lib.fakeHash, build, and
-            # paste the `got:` hash.
-            vendorHash = "sha256-MP1q99k5Vpi89ZYgDxcxzeL6KvOyNsIdwA7GEHgsGYA=";
-            subPackages = [ "cmd/emporiad" ];
-            ldflags = [
-              "-s"
-              "-w"
-              "-X main.version=${version}"
-            ];
-            doCheck = true;
-            meta = with pkgs.lib; {
-              description = "Prometheus exporter for Emporia Vue energy monitors";
-              license = licenses.gpl3Plus;
-              platforms = platforms.unix;
-              mainProgram = "emporiad";
-            };
-          };
-
-          goGate = emporiad-pkg.overrideAttrs (old: {
-            pname = "emporiad-go-gate";
-            nativeBuildInputs =
-              (old.nativeBuildInputs or [ ])
-              ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.clang ];
-            doCheck = true;
-            checkPhase = ''
-              runHook preCheck
-              export HOME="$TMPDIR"
-              go vet ./...
-              drift=$(gofmt -l . | grep -v '^vendor/' || true)
-              [ -z "$drift" ] || { echo "gofmt drift: $drift"; exit 1; }
-              go test ./...
-              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "CGO_ENABLED=1 CC=clang go test -race ./..."}
-              runHook postCheck
-            '';
-          });
-
-          lint = ciLib.lint {
-            inherit self;
-            markdownExclude = [ "docs/superpowers" ];
-          };
-        in
-        {
-          packages = {
-            default = emporiad-pkg;
-            emporiad = emporiad-pkg;
-          };
-
-          apps.default = {
-            type = "app";
-            program = pkgs.lib.getExe emporiad-pkg;
-            inherit (emporiad-pkg) meta;
-          };
-
-          devShells.default = pkgs.mkShell {
-            packages =
-              (with pkgs; [
-                go_1_27
-                gopls
-                gotools
-              ])
-              ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.clang ]
-              ++ ciLib.devShellPackages;
-            env = ciLib.devShellEnv // {
-              GOTOOLCHAIN = "local";
-            };
-          };
-
-          # CI builds only checks.x86_64-linux.gate, so on x86_64-linux the gate
-          # also pulls in lint and the NixOS module check (evaluating it runs its
-          # assertions); otherwise a broken NixOS module would pass CI.
-          checks = {
-            go-gate = goGate;
-            gate = pkgs.symlinkJoin {
-              name = "gate";
-              paths = [
-                lint
-                goGate
-              ]
-              ++ pkgs.lib.optional (system == "x86_64-linux") (
-                pkgs.runCommand "module-check" { unit = moduleCheck; } ''
-                  mkdir -p "$out"
-                  ln -s "$unit" "$out/unit"
-                ''
-              );
-            };
-          };
-
-          formatter = pkgs.nixfmt;
-        }
-      );
     in
-    {
-      nixosModules.default = defaultModule;
-      nixosModules.emporiad = defaultModule;
+    ci.lib.repo {
+      inherit self;
+      lintArgs.markdownExclude = [ "docs/superpowers" ];
+      packages =
+        p:
+        [
+          p.go_1_27
+          p.gopls
+          p.gotools
+        ]
+        # clang on Darwin shadows Xcode clang; only the Linux -race check needs it.
+        ++ p.lib.optionals p.stdenv.hostPlatform.isLinux [ p.clang ];
+      env.GOTOOLCHAIN = "local";
+      checks = p: {
+        gofmt = {
+          command = "drift=$(gofmt -l . | grep -v '^vendor/' || true); [ -z \"$drift\" ] || { echo \"gofmt drift: $drift\"; exit 1; }";
+          quick = true;
+          inBuildOf = mkPackage p;
+        };
+        vet = {
+          command = "go vet ./...";
+          quick = true;
+          inBuildOf = mkPackage p;
+        };
+        test = {
+          command = "go test ./...";
+          quick = true;
+          inBuildOf = mkPackage p;
+        };
+        race = {
+          command = "CGO_ENABLED=1 CC=clang go test -race ./...";
+          # The race detector needs clang, which is only in the devShell on Linux.
+          linuxOnly = true;
+          inBuildOf = mkPackage p;
+        };
+        # Evaluating the module runs its assertions; the unit is an x86_64-linux derivation.
+        module = {
+          drv = moduleCheck;
+          linuxOnly = true;
+        };
+      };
+      outputs = {
+        nixosModules.default = defaultModule;
+        nixosModules.emporiad = defaultModule;
 
-      packages = forEachSystem (system: perSystem.${system}.packages);
-      apps = forEachSystem (system: perSystem.${system}.apps);
-      checks = forEachSystem (
-        system:
-        perSystem.${system}.checks
-        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-          module = moduleCheck;
-        }
-      );
-      devShells = forEachSystem (system: perSystem.${system}.devShells);
-      formatter = forEachSystem (system: perSystem.${system}.formatter);
+        packages = forEachSystem (
+          system:
+          let
+            pkg = mkPackage nixpkgs.legacyPackages.${system};
+          in
+          {
+            default = pkg;
+            emporiad = pkg;
+          }
+        );
+
+        apps = forEachSystem (
+          system:
+          let
+            pkg = mkPackage nixpkgs.legacyPackages.${system};
+          in
+          {
+            default = {
+              type = "app";
+              program = nixpkgs.lib.getExe pkg;
+              inherit (pkg) meta;
+            };
+          }
+        );
+      };
     };
 }
