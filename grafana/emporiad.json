@@ -411,12 +411,21 @@
     {
       "type": "timeseries",
       "title": "Weather",
-      "description": "Outdoor temperature above the HVAC chart, to read the heating against: a weather station's (from emporiad's --ambient-mac; empty without it), with the Heat Pump's power on the right axis where the live dashboard has it.",
+      "description": "Outdoor temperature above the HVAC chart, to read the heating against: a weather station's (from emporiad's --ambient-mac; empty without it) and an outdoor thermometer's (btpolld's switchbot_temperature_celsius{kind=\"outside\"}, 15-minute average; empty without it), with the Heat Pump's power on the right axis where the live dashboard has it.",
       "targets": [
         {
           "expr": "avg(last_over_time(weather_temperature_celsius{source=\"ambient\"}[15m]))",
-          "legendFormat": "Outdoor temperature",
+          "legendFormat": "Weather station",
           "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          }
+        },
+        {
+          "expr": "avg(avg_over_time(switchbot_temperature_celsius{kind=\"outside\",job=\"btpolld\"}[15m]))",
+          "legendFormat": "Thermometer",
+          "refId": "T",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -442,7 +451,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Outdoor temperature"
+              "options": "Weather station"
             },
             "properties": [
               {
@@ -464,6 +473,37 @@
                     0,
                     10
                   ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Thermometer"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "Outdoor"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
                 }
               },
               {
