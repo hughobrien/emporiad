@@ -20,7 +20,7 @@
 - One week (168 h) per poll per walk (`HistorySpan`).
 - `internal/promwrite` stays identical in emporiad, kasad, comfortd and breezyd apart from the SPDX header.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- Work on branch `hourly-backfill`; open a PR on forgejo for Hugh to review.
+- Work on branch `hourly-backfill`; open a PR on forgejo for the user to review.
 
 ## Review Focus
 
@@ -177,7 +177,7 @@ Expected: PASS.
 - [x] **Step 1:** Copy `promwrite.go` and `promwrite_test.go` into kasad, comfortd and breezyd (keeping each file's own first lines: SPDX header where present). Each: `go test -race ./...`, branch, commit `promwrite: Oldest (synced from emporiad)`, PR on forgejo.
 - [x] **Step 2:** Push `hourly-backfill`, open the emporiad PR. Gate: `just gate`.
   Expected: PASS.
-- [ ] **Step 3:** Deploy to bigthink once Hugh has merged the PR: in the nixos repo `nix flake update emporiad`, copy to `/etc/nixos`, build, switch (the bigthink deploy routine). No firewall change: the nftables-rules store path must not change.
+- [ ] **Step 3:** Deploy to bigthink once the user has merged the PR: in the nixos repo `nix flake update emporiad`, copy to `/etc/nixos`, build, switch (the bigthink deploy routine). No firewall change: the nftables-rules store path must not change.
 - [ ] **Step 4:** Verify live:
   - journal: `resuming` lines, then the history walk's first week pushed (no errors).
   - VictoriaMetrics: `min(min_over_time(timestamp(emporia_hourly_cost{instance="",channel_num="1,2,3"})[2y:1h]))` moves back 168 h per poll.

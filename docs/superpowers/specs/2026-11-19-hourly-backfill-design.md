@@ -55,7 +55,7 @@ duplicating promwrite and the resume logic; any write to Emporia.
   oldest `emporia_hourly_energy_kwh{job,instance="",channel_num="1,2,3"}` sample, on the hour
   (kWh, the series the walk stops on; new `promwrite.Client.Oldest`, the mirror of `Newest`). With none, the
   walk starts where the forward hourly poll starts (now minus `Backfill`).
-- **One week per poll** (Hugh: "slow and steady", rather than the 33 days
+- **One week per poll** (the user: "slow and steady", rather than the 33 days
   the API would allow). The walk fetches the 168 hours before the target's
   oldest hour with `getChartUsage` at 1H, one call per channel per unit
   (17 channels × 2 = 34 calls today).
@@ -63,7 +63,7 @@ duplicating promwrite and the resume logic; any write to Emporia.
   separate from the 2 s `CallGap` the fresh polls keep), so one poll's week
   takes about 11 minutes and finishes before the next 15-minute tick.
   About 30 polls (~7½ h) cover the history found; Emporia never sees a
-  burst. Hugh: "this can be a very slow backfill".
+  burst. The user: "this can be a very slow backfill".
 - **Samples** sit at the end of their hour, as `pollHours` writes them, with
   the same labels. Balance is mains minus every circuit, per hour, for kWh
   and for cost; an hour where mains or any circuit is missing gets no
