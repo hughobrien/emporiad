@@ -1,5 +1,7 @@
 # emporiad — notes for agents
 
+Forge rules (read first): @~/src/ci/FORGE.md
+
 Prometheus exporter for Emporia Vue energy monitors, running on bigthink (Hugh's NixOS server). Siblings: `../kasad`, `../comfortd`, `../breezyd`. Follow their conventions.
 
 ## Hard rules
@@ -37,6 +39,6 @@ Prometheus exporter for Emporia Vue energy monitors, running on bigthink (Hugh's
 
 ## Commands
 
-Use `cycle` by default for development rather than editing `main` directly (see [cycle usage](https://forgejo.wg/hughobrien/cycle/src/branch/main/EXAMPLES.md)). Tests: `cycle test-fast` while working, `cycle test-all` for everything (defined in `flake.nix`). `nix develop` gives Go, `gopls`, `gotools`, and shared Forge lint tools. `nix build .#checks.x86_64-linux.gate` is the CI gate (lint, Go gofmt/vet/test/race, and NixOS module evaluation).
+`nix develop` gives Go, `gopls`, `gotools`, and shared Forge lint tools. The CI gate runs lint, Go gofmt/vet/test/race, and NixOS module evaluation.
 
-Deploys to `bigthink` follow the `bigthink-deploy` skill (`nixos-bigthink/.claude/skills/bigthink-deploy/SKILL.md`), updating only the `emporiad` flake input. Shared Forge rules (`cycle`, Nix, CI) live in the global `forge` skill (`ci/.claude/skills/forge/SKILL.md`).
+Deploys to `bigthink` follow the `bigthink-deploy` skill (`nixos-bigthink/.claude/skills/bigthink-deploy/SKILL.md`), updating only the `emporiad` flake input.
